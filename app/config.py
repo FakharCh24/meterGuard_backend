@@ -1,7 +1,12 @@
 import os
 from pathlib import Path
 
+from dotenv import load_dotenv
+
 BACKEND_DIR = Path(__file__).resolve().parent.parent
+
+# Real environment variables win over values in the .env file.
+load_dotenv(BACKEND_DIR / ".env")
 
 
 class Settings:

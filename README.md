@@ -20,8 +20,9 @@ uvicorn app.main:app --reload --port 8000
 - Swagger UI: http://localhost:8000/docs
 - Health: http://localhost:8000/health
 - Default database: SQLite file `meterguard.db` in this repo root. Set `DATABASE_URL`
-  (PostgreSQL) to use a cloud database. Copy `.env.example` for the full list
-  of variables (`JWT_SECRET`, `JWT_EXPIRE_MINUTES`, `MODEL_ARTIFACT_DIR`,
+  (PostgreSQL) to use a cloud database. Copy `.env.example` to `.env`, which is
+  loaded automatically (real environment variables win), for the full list of
+  variables (`JWT_SECRET`, `JWT_EXPIRE_MINUTES`, `MODEL_ARTIFACT_DIR`,
   `TARIFF_PATH`, `MIN_HISTORY_MONTHS`, `MIN_ANOMALY_MONTHS`, `CORS_ORIGINS`).
 
 ## Tests
@@ -83,8 +84,9 @@ Rejected candidates leave the deployed artifacts untouched.
 | POST | `/auth/register` | 201; 409 `email_taken` |
 | POST | `/auth/login` | 401 `invalid_credentials` |
 | GET | `/auth/me` | Bearer token |
-| POST | `/bills` | 201; 409 `duplicate_month`; validated `YYYY-MM` |
+| POST | `/bills` | 201; 409 `duplicate_month`; 422 `future_month`; validated `YYYY-MM` |
 | GET | `/bills` | newest first, user-scoped |
+| PATCH / DELETE | `/bills/{id}` | edit month, units or amount / remove (204); 404 `bill_not_found`; keeps forecast feedback in step |
 | POST | `/bills/{id}/actual` | updates bill + links to prediction feedback |
 | GET | `/meters` | user's meters, oldest first |
 | POST | `/meters` | 201; 409 `duplicate_meter_number` |
