@@ -32,21 +32,28 @@ def verify_password(password: str, stored: str) -> bool:
         return False
 
 
-def create_access_token(subject: str) -> str:
+def password_fingerprint(hashed_password: str) -> str:
+    """Short value stored in tokens so they stop working when the password changes."""
+    return hmac.new(
+        settings.jwt_secret.encode("utf-8"), hashed_password.encode("utf-8"), "sha256"
+    ).hexdigest()[:16]
+
+
+def create_access_token(subject: str, hashed_password: str) -> str:
     now = datetime.now(timezone.utc)
     payload = {
         "sub": subject,
+        "pwd": password_fingerprint(hashed_password),
         "iat": int(now.timestamp()),
         "exp": int((now + timedelta(minutes=settings.jwt_expire_minutes)).timestamp()),
     }
     return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
 
 
-def decode_access_token(token: str) -> str | None:
+def decode_access_token(token: str) -> dict | None:
     try:
-        payload = jwt.decode(
+        return jwt.decode(
             token, settings.jwt_secret, algorithms=[settings.jwt_algorithm]
         )
-        return payload.get("sub")
     except jwt.PyJWTError:
         return None

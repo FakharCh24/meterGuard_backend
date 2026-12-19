@@ -4,7 +4,7 @@ FastAPI service for accounts, monthly electricity bills, next-month forecasting
 (Random Forest) and usage anomaly detection (Isolation Forest).
 
 Mobile app repo: [AbdullahUsman-3824/MeterGuard](https://github.com/AbdullahUsman-3824/MeterGuard)
-(Expo React Native app; point its `EXPO_PUBLIC_API_URL` at the deployed Space URL).
+(Expo React Native app; point its `EXPO_PUBLIC_API_URL` at this backend).
 
 ## Run locally
 
@@ -82,8 +82,10 @@ Rejected candidates leave the deployed artifacts untouched.
 | Method | Path | Notes |
 |---|---|---|
 | POST | `/auth/register` | 201; 409 `email_taken` |
-| POST | `/auth/login` | 401 `invalid_credentials` |
-| GET | `/auth/me` | Bearer token |
+| POST | `/auth/login` | 401 `invalid_credentials`; 429 `too_many_attempts` after 5 wrong passwords in 15 minutes |
+| GET / PATCH | `/auth/me` | read the profile / edit `name` and `household_size` |
+| POST | `/auth/change-password` | `current_password`, `new_password`; returns a new token, old ones stop working; 403 `wrong_password` |
+| DELETE | `/auth/me` | body `{"password": "..."}`; 204, permanently removes the account and its data; 403 `wrong_password` |
 | POST | `/bills` | 201; 409 `duplicate_month`; 422 `future_month`, `month_too_old` (before 2000-01); validated `YYYY-MM` |
 | GET | `/bills` | newest first, user-scoped |
 | GET | `/bills/calculate?units=250` | bill estimate with slab breakdown for any units; nothing is saved |
@@ -97,7 +99,7 @@ Rejected candidates leave the deployed artifacts untouched.
 | PATCH / DELETE | `/meters/{id}/readings/{reading_id}` | edit value or date (same 422 codes as POST) / remove (204); 404 `reading_not_found` |
 | GET | `/predictions/next-month` | 422 `insufficient_history` when < 6 bills; 503 `model_unavailable` |
 | GET | `/predictions/history` | actual and predicted units per month, oldest first; optional `?months=12`; past months without a saved forecast are calculated and marked `is_backfilled` |
-| GET | `/anomalies` | active alerts; recomputed per request; preserves `explained` status |
+| GET | `/anomalies` | active alerts; recomputed per request; preserves `explained` status; shared model from the 4th month, personal model from 8 months |
 | GET | `/anomalies/history` | active and past alerts; `resolved_at` is null while active |
 | PATCH | `/anomalies/{id}` | `{"status": "explained" \| "unexplained"}` |
 | GET | `/model-info` | deployed versions and metrics |
@@ -117,15 +119,17 @@ expects) and includes `app/`, `ml/`, `artifacts/` and `tariff.json`.
 
 - `backend-ci.yml` — runs `pytest` on pushes/PRs touching this repo.
 - `cml.yml` — Continuous ML: weekly (Monday 03:00 UTC) and manual dispatch;
-  retrains, applies the promotion gate, commits promoted artifacts, then
-  dispatches `deploy.yml` (GitHub suppresses workflow triggers from pushed
-  `GITHUB_TOKEN` commits, so the dispatch is explicit).
-- `deploy.yml` — builds `Dockerfile`, pushes
+  retrains, applies the promotion gate and commits promoted artifacts. It does
+  not deploy them; pull the branch and restart the backend to use a new model.
+- `deploy.yml` — **cloud deployment is switched off for now.** Nothing starts it
+  automatically; it runs only by hand from the Actions tab. When run, it builds `Dockerfile`, pushes
   `ghcr.io/<owner>/<repo>:latest` and `:<sha>` to GHCR, uploads this repo to the
   Hugging Face Docker Space and smoke-tests `https://<space>.hf.space/health`.
 
-Configure these GitHub Actions secrets on this repository:
-`HF_TOKEN`, `HF_SPACE_ID`, `DATABASE_URL`, `JWT_SECRET`.
+GitHub Actions secrets, none needed while working locally: `HF_TOKEN`,
+`HF_SPACE_ID`, `DATABASE_URL` and `JWT_SECRET` for `deploy.yml`. `cml.yml` also
+uses `DATABASE_URL` to add real bills to the training data; without it, it trains
+on synthetic data only.
 
 The CML workflow pushes to the default branch, so allow GitHub Actions to push
 if branch protection is enabled.
