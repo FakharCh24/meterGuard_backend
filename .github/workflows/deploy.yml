@@ -1,16 +1,9 @@
 name: Deploy Backend
 
+# Cloud deployment is switched off for the current (local-only) phase.
+# Automatic push triggers were removed; the workflow can still be run by hand
+# from the Actions tab once a cloud target is chosen.
 on:
-  push:
-    branches: [main, master]
-    paths:
-      - "app/**"
-      - "ml/**"
-      - "artifacts/**"
-      - "Dockerfile"
-      - "requirements.txt"
-      - "tariff.json"
-      - ".github/workflows/deploy.yml"
   workflow_dispatch:
 
 permissions:

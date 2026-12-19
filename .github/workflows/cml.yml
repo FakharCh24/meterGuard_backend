@@ -13,7 +13,6 @@ on:
 
 permissions:
   contents: write
-  actions: write
 
 concurrency:
   group: continuous-ml
@@ -80,9 +79,4 @@ jobs:
           git commit -m "chore(ml): promote retrained model v${VERSION}"
           git push
           echo "committed=true" >> "$GITHUB_OUTPUT"
-
-      - name: Trigger deploy workflow
-        if: steps.publish.outputs.committed == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh workflow run deploy.yml --repo "$GITHUB_REPOSITORY" --ref "${{ github.event.repository.default_branch }}"
+          # Cloud deployment is switched off for this phase, so no deploy is dispatched.
