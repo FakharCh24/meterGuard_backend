@@ -93,6 +93,24 @@ class BillActualResult(BaseModel):
     prediction: Optional[dict] = None
 
 
+class SlabCharge(BaseModel):
+    units: float
+    rate_per_unit: float
+    cost: float
+
+
+class BillEstimate(BaseModel):
+    units: float
+    currency: str
+    provider: str
+    effective_date: Optional[str] = None
+    energy_charge: float
+    fixed_monthly_charge: float
+    estimated_bill: float
+    breakdown: list[SlabCharge]
+    note: str
+
+
 # --- Meters ---
 
 class MeterCreate(BaseModel):
@@ -161,6 +179,20 @@ class ReadingCreate(BaseModel):
     recorded_at: datetime
 
 
+class ReadingUpdate(BaseModel):
+    """Partial update: fields left out stay as they are."""
+
+    reading: Optional[float] = Field(default=None, ge=0, le=100_000_000)
+    recorded_at: Optional[datetime] = None
+
+    @field_validator("reading", "recorded_at")
+    @classmethod
+    def not_null(cls, value):
+        if value is None:
+            raise ValueError("Cannot be null")
+        return value
+
+
 class ReadingOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -184,6 +216,19 @@ class PredictionResponse(BaseModel):
     history_months_used: int
 
 
+class PredictionHistoryItem(BaseModel):
+    """One month on the actual-vs-predicted graph; a missing side is null."""
+
+    month: str
+    actual_units: Optional[float] = None
+    predicted_units: Optional[float] = None
+    difference: Optional[float] = None  # actual - predicted
+    actual_bill: Optional[float] = None
+    estimated_bill: Optional[float] = None
+    is_confirmed: bool = False
+    model_version: Optional[str] = None
+
+
 # --- Anomalies ---
 
 class AnomalyOut(BaseModel):
@@ -197,6 +242,10 @@ class AnomalyOut(BaseModel):
     explanation: str
     model_version: str
     detected_at: datetime
+
+
+class AnomalyHistoryOut(AnomalyOut):
+    resolved_at: Optional[datetime] = None  # null while the alert is still active
 
 
 class AnomalyStatusUpdate(BaseModel):

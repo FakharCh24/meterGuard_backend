@@ -86,6 +86,7 @@ Rejected candidates leave the deployed artifacts untouched.
 | GET | `/auth/me` | Bearer token |
 | POST | `/bills` | 201; 409 `duplicate_month`; 422 `future_month`; validated `YYYY-MM` |
 | GET | `/bills` | newest first, user-scoped |
+| GET | `/bills/calculate?units=250` | bill estimate with slab breakdown for any units; nothing is saved |
 | PATCH / DELETE | `/bills/{id}` | edit month, units or amount / remove (204); 404 `bill_not_found`; keeps forecast feedback in step |
 | POST | `/bills/{id}/actual` | updates bill + links to prediction feedback |
 | GET | `/meters` | user's meters, oldest first |
@@ -93,9 +94,11 @@ Rejected candidates leave the deployed artifacts untouched.
 | GET / PATCH / DELETE | `/meters/{id}` | 404 `meter_not_found` for other users' meters; DELETE removes its readings (204) |
 | GET | `/meters/{id}/readings` | oldest first |
 | POST | `/meters/{id}/readings` | 201; 422 `reading_decreased`, `reading_exceeds_later`, `reading_in_future` |
-| DELETE | `/meters/{id}/readings/{reading_id}` | 204; 404 `reading_not_found` |
+| PATCH / DELETE | `/meters/{id}/readings/{reading_id}` | edit value or date (same 422 codes as POST) / remove (204); 404 `reading_not_found` |
 | GET | `/predictions/next-month` | 422 `insufficient_history` when < 6 bills; 503 `model_unavailable` |
-| GET | `/anomalies` | recomputes flags per request; preserves `explained` status |
+| GET | `/predictions/history` | actual and predicted units per month, oldest first; optional `?months=12` |
+| GET | `/anomalies` | active alerts; recomputed per request; preserves `explained` status |
+| GET | `/anomalies/history` | active and past alerts; `resolved_at` is null while active |
 | PATCH | `/anomalies/{id}` | `{"status": "explained" \| "unexplained"}` |
 | GET | `/model-info` | deployed versions and metrics |
 | GET | `/health` | root path (outside `/api/v1`); status `ok` or `degraded` |

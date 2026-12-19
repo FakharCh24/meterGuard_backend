@@ -5,10 +5,10 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
 from .config import settings
-from .database import Base, engine, get_db
+from .database import create_schema, get_db
 from .routers import auth, bills, meters, ml
 
-Base.metadata.create_all(bind=engine)
+create_schema()
 
 app = FastAPI(
     title="MeterGuard ML API",

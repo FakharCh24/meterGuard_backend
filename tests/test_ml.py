@@ -120,3 +120,66 @@ def test_fill_month_series_interpolates_gaps_and_next_month():
     assert filled == [("2026-01", 100.0), ("2026-02", 200.0), ("2026-03", 300.0)]
     assert next_month("2026-12") == "2027-01"
     assert next_month("2026-01") == "2026-02"
+
+
+def test_prediction_history_pairs_actual_with_predicted(client, auth):
+    headers = auth()
+    assert client.get("/api/v1/predictions/history", headers=headers).json() == []
+    _add_months(client, headers, 2025, 1, 6)
+    forecast = client.get("/api/v1/predictions/next-month", headers=headers).json()
+
+    history = client.get("/api/v1/predictions/history", headers=headers).json()
+    assert [h["month"] for h in history] == [f"2025-{m:02d}" for m in range(1, 8)]
+    assert history[0]["actual_units"] == 250
+    assert history[0]["predicted_units"] is None
+    assert history[-1]["actual_units"] is None
+    assert history[-1]["predicted_units"] == forecast["predicted_units"]
+    assert history[-1]["difference"] is None
+
+    client.post("/api/v1/bills", headers=headers, json={"billing_month": "2025-07", "units": 300})
+    latest = client.get("/api/v1/predictions/history", headers=headers, params={"months": 1}).json()
+    assert len(latest) == 1
+    assert latest[0]["actual_units"] == 300
+    assert latest[0]["difference"] == round(300 - forecast["predicted_units"], 3)
+    assert latest[0]["is_confirmed"] is False
+
+    assert client.get("/api/v1/predictions/history", headers=auth()).json() == []
+    assert client.get("/api/v1/predictions/history").status_code == 401
+
+
+def test_past_anomalies_stay_in_history(client, auth):
+    headers = auth()
+    _add_months(client, headers, 2024, 1, 14)
+    spike = client.post(
+        "/api/v1/bills", headers=headers, json={"billing_month": "2025-03", "units": 1200}
+    ).json()
+
+    def months(path):
+        return [a["billing_month"] for a in client.get(path, headers=headers).json()]
+
+    def spike_entry():
+        history = client.get("/api/v1/anomalies/history", headers=headers).json()
+        return next(a for a in history if a["billing_month"] == "2025-03")
+
+    assert "2025-03" in months("/api/v1/anomalies")
+    flag = spike_entry()
+    assert flag["resolved_at"] is None
+    client.patch(f"/api/v1/anomalies/{flag['id']}", headers=headers, json={"status": "explained"})
+
+    # Correcting the bill makes the month ordinary: no longer active, still in history.
+    client.patch(f"/api/v1/bills/{spike['id']}", headers=headers, json={"units": 268})
+    assert "2025-03" not in months("/api/v1/anomalies")
+    past = spike_entry()
+    assert past["resolved_at"] is not None
+    assert past["units"] == 1200
+    assert past["status"] == "explained"
+
+    # Flagged again: the same alert becomes active and keeps the user's status.
+    client.patch(f"/api/v1/bills/{spike['id']}", headers=headers, json={"units": 1200})
+    assert "2025-03" in months("/api/v1/anomalies")
+    assert spike_entry()["resolved_at"] is None
+    assert spike_entry()["status"] == "explained"
+
+    client.delete(f"/api/v1/bills/{spike['id']}", headers=headers)
+    assert "2025-03" not in months("/api/v1/anomalies/history")
+    assert client.get("/api/v1/anomalies/history").status_code == 401

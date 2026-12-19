@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 
 import numpy as np
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 from sklearn.ensemble import IsolationForest
@@ -10,7 +10,13 @@ from ..config import settings
 from ..database import get_db
 from ..deps import get_current_user
 from ..models import AnomalyFlag, Bill, Prediction, User
-from ..schemas import AnomalyOut, AnomalyStatusUpdate, PredictionResponse
+from ..schemas import (
+    AnomalyHistoryOut,
+    AnomalyOut,
+    AnomalyStatusUpdate,
+    PredictionHistoryItem,
+    PredictionResponse,
+)
 from ..services import features as feat
 from ..services.model_store import (
     ModelUnavailable,
@@ -124,11 +130,47 @@ def predict_next_month(
     )
 
 
-@router.get("/anomalies", response_model=list[AnomalyOut])
-def list_anomalies(
+@router.get("/predictions/history", response_model=list[PredictionHistoryItem])
+def prediction_history(
+    months: int | None = Query(default=None, ge=1, le=120),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    """Actual and predicted units per month, oldest first, for the graph.
+
+    Every month with a bill or a saved forecast is listed. ``months`` keeps only
+    the most recent entries.
+    """
+    bills = {
+        b.billing_month: b
+        for b in db.scalars(select(Bill).where(Bill.user_id == current_user.id)).all()
+    }
+    predictions = {
+        p.target_month: p
+        for p in db.scalars(
+            select(Prediction).where(Prediction.user_id == current_user.id)
+        ).all()
+    }
+    items = []
+    for month in sorted(bills.keys() | predictions.keys()):
+        bill, prediction = bills.get(month), predictions.get(month)
+        item = PredictionHistoryItem(month=month)
+        if bill is not None:
+            item.actual_units = bill.units
+            item.actual_bill = bill.amount_paid
+            item.is_confirmed = bill.is_confirmed
+        if prediction is not None:
+            item.predicted_units = prediction.predicted_units
+            item.estimated_bill = prediction.estimated_bill
+            item.model_version = prediction.model_version
+        if bill is not None and prediction is not None:
+            item.difference = round(bill.units - prediction.predicted_units, 3)
+        items.append(item)
+    return items[-months:] if months else items
+
+
+def _refresh_anomalies(db: Session, current_user: User) -> None:
+    """Re-run detection on the user's bills and update the stored alerts."""
     series = _user_series(db, current_user.id)
     months = [m for m, _ in series]
     units = [u for _, u in series]
@@ -205,17 +247,46 @@ def list_anomalies(
             flag.anomaly_score = info["score"]
             flag.explanation = explanation
             flag.model_version = info["version"]
+            flag.resolved_at = None
+    billed_months = set(
+        db.scalars(select(Bill.billing_month).where(Bill.user_id == current_user.id)).all()
+    )
     for month, flag in existing.items():
-        if month not in detected:
-            db.delete(flag)
+        if month in detected:
+            continue
+        if month not in billed_months:
+            db.delete(flag)  # the bill itself is gone, so there is nothing to keep
+        elif flag.resolved_at is None:
+            flag.resolved_at = datetime.now(timezone.utc)
     db.commit()
 
-    flags = db.scalars(
+
+@router.get("/anomalies", response_model=list[AnomalyOut])
+def list_anomalies(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Alerts that are active right now."""
+    _refresh_anomalies(db, current_user)
+    return db.scalars(
+        select(AnomalyFlag)
+        .where(AnomalyFlag.user_id == current_user.id, AnomalyFlag.resolved_at.is_(None))
+        .order_by(AnomalyFlag.billing_month.desc())
+    ).all()
+
+
+@router.get("/anomalies/history", response_model=list[AnomalyHistoryOut])
+def anomaly_history(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Active alerts plus past ones that later checks no longer flag."""
+    _refresh_anomalies(db, current_user)
+    return db.scalars(
         select(AnomalyFlag)
         .where(AnomalyFlag.user_id == current_user.id)
         .order_by(AnomalyFlag.billing_month.desc())
     ).all()
-    return flags
 
 
 @router.patch("/anomalies/{anomaly_id}", response_model=AnomalyOut)

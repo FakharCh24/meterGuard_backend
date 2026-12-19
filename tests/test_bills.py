@@ -138,3 +138,19 @@ def test_edits_and_deletes_keep_forecast_feedback_in_step(client, auth):
     assert _feedback(user_id, "2025-07")[0] == 320
     assert client.delete(path, headers=headers).status_code == 204
     assert _feedback(user_id, "2025-07") == (None, None, None, False)
+
+
+def test_calculate_bill_for_any_units(client, auth):
+    headers = auth()
+    result = client.get("/api/v1/bills/calculate", headers=headers, params={"units": 150})
+    assert result.status_code == 200, result.text
+    body = result.json()
+    assert body["units"] == 150
+    assert body["energy_charge"] == 3950
+    assert body["estimated_bill"] == 4150
+    assert [slab["units"] for slab in body["breakdown"]] == [100, 50]
+    assert client.get("/api/v1/bills", headers=headers).json() == []
+
+    for bad in ({}, {"units": -1}, {"units": "abc"}, {"units": "nan"}, {"units": "inf"}):
+        assert client.get("/api/v1/bills/calculate", headers=headers, params=bad).status_code == 422
+    assert client.get("/api/v1/bills/calculate", params={"units": 1}).status_code == 401

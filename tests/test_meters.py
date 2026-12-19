@@ -121,3 +121,38 @@ def test_meters_are_isolated_between_users(client, auth):
 def test_meter_routes_require_auth(client):
     assert client.get("/api/v1/meters").status_code == 401
     assert client.post("/api/v1/meters", json={"name": "X"}).status_code == 401
+
+
+def test_update_reading(client, auth):
+    headers = auth()
+    meter = _create_meter(client, headers)
+    base = f"/api/v1/meters/{meter['id']}/readings"
+    ids = [
+        client.post(
+            base, headers=headers, json={"reading": value, "recorded_at": f"2026-11-{day}T09:00:00Z"}
+        ).json()["id"]
+        for value, day in ((1000, "01"), (1100, "10"), (1200, "20"))
+    ]
+    middle = f"{base}/{ids[1]}"
+
+    updated = client.patch(middle, headers=headers, json={"reading": 1150})
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["reading"] == 1150
+    assert updated.json()["recorded_at"].startswith("2026-11-10T09:00:00")
+    # A reading is never compared with its own old value.
+    assert client.patch(middle, headers=headers, json={"reading": 1050}).status_code == 200
+
+    for body, code in (
+        ({"reading": 900}, "reading_decreased"),
+        ({"reading": 1300}, "reading_exceeds_later"),
+        ({"recorded_at": "2026-11-25T09:00:00Z"}, "reading_decreased"),
+        ({"recorded_at": "2099-01-01T00:00:00Z"}, "reading_in_future"),
+    ):
+        rejected = client.patch(middle, headers=headers, json=body)
+        assert rejected.status_code == 422
+        assert rejected.json()["detail"]["code"] == code
+    assert client.patch(middle, headers=headers, json={"reading": None}).status_code == 422
+    assert [r["reading"] for r in client.get(base, headers=headers).json()] == [1000, 1050, 1200]
+
+    assert client.patch(f"{base}/999999", headers=headers, json={"reading": 1}).status_code == 404
+    assert client.patch(middle, headers=auth(), json={"reading": 1}).status_code == 404

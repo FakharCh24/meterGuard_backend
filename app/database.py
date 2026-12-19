@@ -1,4 +1,4 @@
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import declarative_base, sessionmaker
 
 from .config import settings
@@ -10,6 +10,23 @@ if settings.database_url.startswith("sqlite"):
 engine = create_engine(settings.database_url, connect_args=connect_args, future=True)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
 Base = declarative_base()
+
+
+def create_schema() -> None:
+    """Create missing tables, and add columns introduced after a database was made.
+
+    ``create_all`` never changes an existing table, so databases created before
+    ``anomaly_flags.resolved_at`` existed need the column added here.
+    """
+    Base.metadata.create_all(bind=engine)
+    column = Base.metadata.tables["anomaly_flags"].c.resolved_at
+    existing = {c["name"] for c in inspect(engine).get_columns("anomaly_flags")}
+    if column.name not in existing:
+        column_type = column.type.compile(dialect=engine.dialect)
+        with engine.begin() as connection:
+            connection.execute(
+                text(f"ALTER TABLE anomaly_flags ADD COLUMN {column.name} {column_type}")
+            )
 
 
 def get_db():
