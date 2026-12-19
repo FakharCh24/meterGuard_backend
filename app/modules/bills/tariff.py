@@ -1,7 +1,7 @@
 import json
 from functools import lru_cache
 
-from ..config import settings
+from app.core.config import settings
 
 DEFAULT_TARIFF = {
     "provider": "Demo Distribution Company (example tariff)",

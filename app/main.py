@@ -4,9 +4,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
-from .config import settings
-from .database import create_schema, get_db
-from .routers import auth, bills, meters, ml
+from app.core.config import settings
+from app.core.database import create_schema, get_db
+from app.core.errors import AppError
+from app.modules.auth.router import router as auth_router
+from app.modules.bills.router import router as bills_router
+from app.modules.meters.router import router as meters_router
+from app.modules.ml import service as ml_service
+from app.modules.ml.router import router as ml_router
 
 create_schema()
 
@@ -29,10 +34,17 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-app.include_router(auth.router, prefix="/api/v1")
-app.include_router(bills.router, prefix="/api/v1")
-app.include_router(meters.router, prefix="/api/v1")
-app.include_router(ml.router, prefix="/api/v1")
+app.include_router(auth_router, prefix="/api/v1")
+app.include_router(bills_router, prefix="/api/v1")
+app.include_router(meters_router, prefix="/api/v1")
+app.include_router(ml_router, prefix="/api/v1")
+
+
+@app.exception_handler(AppError)
+async def app_error_handler(request: Request, exc: AppError):
+    return JSONResponse(
+        status_code=exc.status_code, content={"detail": exc.detail}, headers=exc.headers
+    )
 
 
 @app.exception_handler(RequestValidationError)
@@ -64,4 +76,4 @@ def root():
 
 @app.get("/health")
 def root_health(db: Session = Depends(get_db)):
-    return ml.health_payload(db)
+    return ml_service.health(db)

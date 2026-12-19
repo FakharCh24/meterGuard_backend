@@ -11,7 +11,7 @@ from pathlib import Path
 
 import joblib
 
-from ..config import settings
+from app.core.config import settings
 
 _cache: dict[str, tuple[float, object]] = {}
 

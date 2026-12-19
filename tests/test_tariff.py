@@ -1,4 +1,4 @@
-from app.services.tariff import calculate_bill
+from app.modules.bills.tariff import calculate_bill
 
 
 def test_bill_uses_incremental_slabs_and_fixed_charge():

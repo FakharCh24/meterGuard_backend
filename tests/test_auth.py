@@ -106,8 +106,11 @@ def test_change_password_replaces_old_tokens(client):
 
 
 def test_delete_account_removes_its_data_only(client):
-    from app.database import SessionLocal
-    from app.models import AnomalyFlag, Bill, Meter, Prediction, Reading
+    from app.core.database import SessionLocal
+    from app.modules.bills.models import Bill
+    from app.modules.meters.models import Meter, Reading
+    from app.modules.ml.models import AnomalyFlag
+    from app.modules.predictions.models import Prediction
 
     def row_counts():
         with SessionLocal() as db:
@@ -147,7 +150,7 @@ def test_delete_account_removes_its_data_only(client):
 
 
 def test_login_is_limited_after_repeated_wrong_passwords(client, monkeypatch):
-    from app.services import login_limit
+    from app.modules.auth import login_limit
 
     now = [1000.0]
     monkeypatch.setattr(login_limit.time, "monotonic", lambda: now[0])

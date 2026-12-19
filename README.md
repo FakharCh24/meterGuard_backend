@@ -66,9 +66,39 @@ A candidate is promoted only if:
 
 Rejected candidates leave the deployed artifacts untouched.
 
+## Architecture
+
+A **modular monolith with a layered architecture**: one FastAPI app and one
+database, split into modules that each have the same layers.
+
+```text
+app/
+  main.py            creates the app and connects the routers
+  core/              config, database, security, errors (shared, knows no module)
+  modules/
+    auth/            accounts, login, tokens
+    bills/           monthly bills and the tariff calculator
+    meters/          meters and manual readings
+    predictions/     saved forecasts and how they compared with the real bill
+    ml/              next-month forecast, usage alerts, model status
+```
+
+| Layer | File | Job |
+|---|---|---|
+| Presentation | `router.py`, `schemas.py` | HTTP requests, validation and responses |
+| Business | `service.py` | rules and transactions; knows nothing about HTTP routes |
+| Data access | `repository.py` | database queries |
+| Data | `models.py` | tables |
+
+A request goes router -> service -> repository -> database. A module uses
+another module's service, never its repository. Modules depend on each other in
+one direction: `ml` -> `bills` -> `predictions`, and the routes use `auth` for
+the logged-in user. `predictions` has no router; the `ml` module serves its data.
+`tests/test_architecture.py` checks these rules.
+
 ## Feature engineering
 
-`app/services/features.py` is shared by training and inference:
+`app/modules/ml/features.py` is shared by training and inference:
 
 - Consumption: `lag_1`, `lag_2`, `lag_3`, `ma_3`, `ma_6`, `ma_12`,
   `month_sin`, `month_cos`, `trend_months`, `household_size`.

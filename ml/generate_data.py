@@ -11,7 +11,7 @@ import math
 import random
 from pathlib import Path
 
-from app.services.features import month_from_ordinal, month_ordinal
+from app.modules.ml.features import month_from_ordinal, month_ordinal
 
 
 def generate_synthetic_households(

@@ -105,8 +105,8 @@ def test_other_users_cannot_change_a_bill(client, auth):
 
 
 def _feedback(user_id, month):
-    from app.database import SessionLocal
-    from app.models import Prediction
+    from app.core.database import SessionLocal
+    from app.modules.predictions.models import Prediction
 
     with SessionLocal() as db:
         row = db.query(Prediction).filter_by(user_id=user_id, target_month=month).one()
