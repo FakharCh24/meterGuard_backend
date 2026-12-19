@@ -1,4 +1,4 @@
-from app.services.features import fill_month_series, next_month
+from app.modules.ml.features import fill_month_series, next_month
 
 
 def _add_months(client, headers, start_year: int, start_month: int, count: int, base: float = 250):

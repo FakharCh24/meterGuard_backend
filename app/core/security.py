@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 
 import jwt
 
-from .config import settings
+from app.core.config import settings
 
 _PBKDF2_ITERATIONS = 260_000
 

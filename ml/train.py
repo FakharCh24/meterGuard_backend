@@ -29,7 +29,7 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from app.services.features import (  # noqa: E402
+from app.modules.ml.features import (  # noqa: E402
     ANOMALY_FEATURE_NAMES,
     CONSUMPTION_FEATURE_NAMES,
     build_anomaly_rows,

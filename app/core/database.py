@@ -1,7 +1,9 @@
+from datetime import datetime, timezone
+
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import declarative_base, sessionmaker
 
-from .config import settings
+from app.core.config import settings
 
 connect_args = {}
 if settings.database_url.startswith("sqlite"):
@@ -10,6 +12,10 @@ if settings.database_url.startswith("sqlite"):
 engine = create_engine(settings.database_url, connect_args=connect_args, future=True)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
 Base = declarative_base()
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
 
 
 def create_schema() -> None:
