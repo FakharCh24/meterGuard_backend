@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from .config import settings
 from .database import Base, engine, get_db
-from .routers import auth, bills, ml
+from .routers import auth, bills, meters, ml
 
 Base.metadata.create_all(bind=engine)
 
@@ -31,6 +31,7 @@ app.add_middleware(
 
 app.include_router(auth.router, prefix="/api/v1")
 app.include_router(bills.router, prefix="/api/v1")
+app.include_router(meters.router, prefix="/api/v1")
 app.include_router(ml.router, prefix="/api/v1")
 
 
