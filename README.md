@@ -86,6 +86,12 @@ Rejected candidates leave the deployed artifacts untouched.
 | POST | `/bills` | 201; 409 `duplicate_month`; validated `YYYY-MM` |
 | GET | `/bills` | newest first, user-scoped |
 | POST | `/bills/{id}/actual` | updates bill + links to prediction feedback |
+| GET | `/meters` | user's meters, oldest first |
+| POST | `/meters` | 201; 409 `duplicate_meter_number` |
+| GET / PATCH / DELETE | `/meters/{id}` | 404 `meter_not_found` for other users' meters; DELETE removes its readings (204) |
+| GET | `/meters/{id}/readings` | oldest first |
+| POST | `/meters/{id}/readings` | 201; 422 `reading_decreased`, `reading_exceeds_later`, `reading_in_future` |
+| DELETE | `/meters/{id}/readings/{reading_id}` | 204; 404 `reading_not_found` |
 | GET | `/predictions/next-month` | 422 `insufficient_history` when < 6 bills; 503 `model_unavailable` |
 | GET | `/anomalies` | recomputes flags per request; preserves `explained` status |
 | PATCH | `/anomalies/{id}` | `{"status": "explained" \| "unexplained"}` |
