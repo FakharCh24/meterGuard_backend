@@ -126,6 +126,8 @@ class AnomalyFlag(Base):
     explanation = Column(Text, nullable=False)
     model_version = Column(String(32), nullable=False)
     detected_at = Column(DateTime(timezone=True), nullable=False, default=utcnow)
+    # Set when a later check no longer finds the month unusual; kept for history.
+    resolved_at = Column(DateTime(timezone=True), nullable=True)
 
     user = relationship("User", back_populates="anomalies")
 

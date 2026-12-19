@@ -13,7 +13,14 @@ from sqlalchemy.orm import Session
 from ..database import get_db
 from ..deps import get_current_user
 from ..models import Meter, Reading, User
-from ..schemas import MeterCreate, MeterOut, MeterUpdate, ReadingCreate, ReadingOut
+from ..schemas import (
+    MeterCreate,
+    MeterOut,
+    MeterUpdate,
+    ReadingCreate,
+    ReadingOut,
+    ReadingUpdate,
+)
 
 router = APIRouter(prefix="/meters", tags=["meters"])
 
@@ -57,6 +64,69 @@ def _ensure_unique_meter_number(
                 "message": f"You already have a meter with number {meter_number}",
             },
         )
+
+
+def _ensure_reading_fits(
+    db: Session,
+    meter: Meter,
+    value: float,
+    recorded_at: datetime,
+    exclude_id: int | None = None,
+) -> None:
+    if recorded_at > datetime.now(timezone.utc) + _FUTURE_TOLERANCE:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={
+                "code": "reading_in_future",
+                "message": "The reading date cannot be in the future",
+            },
+        )
+
+    # A meter only counts up: the new value must fit between the readings
+    # taken before and after it.
+    query = select(Reading).where(Reading.meter_id == meter.id)
+    if exclude_id is not None:
+        query = query.where(Reading.id != exclude_id)
+    existing = db.scalars(query).all()
+    earlier = [r for r in existing if _as_utc(r.recorded_at) <= recorded_at]
+    later = [r for r in existing if _as_utc(r.recorded_at) > recorded_at]
+    previous = max(earlier, key=lambda r: (_as_utc(r.recorded_at), r.id), default=None)
+    following = min(later, key=lambda r: (_as_utc(r.recorded_at), r.id), default=None)
+
+    if previous is not None and value < previous.reading:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={
+                "code": "reading_decreased",
+                "message": (
+                    f"Reading {value:g} is lower than the earlier reading "
+                    f"{previous.reading:g}"
+                ),
+                "previous_reading": previous.reading,
+            },
+        )
+    if following is not None and value > following.reading:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={
+                "code": "reading_exceeds_later",
+                "message": (
+                    f"Reading {value:g} is higher than the later reading "
+                    f"{following.reading:g}"
+                ),
+                "next_reading": following.reading,
+            },
+        )
+
+
+def _get_meter_reading(db: Session, meter: Meter, reading_id: int) -> Reading:
+    reading = db.get(Reading, reading_id)
+    if reading is None or reading.meter_id != meter.id:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "reading_not_found", "message": "Reading not found"},
+        )
+    return reading
 
 
 # --- Meters ---
@@ -171,51 +241,32 @@ def create_reading(
 ):
     meter = _get_owned_meter(db, meter_id, current_user)
     recorded_at = _as_utc(payload.recorded_at)
-
-    if recorded_at > datetime.now(timezone.utc) + _FUTURE_TOLERANCE:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail={
-                "code": "reading_in_future",
-                "message": "The reading date cannot be in the future",
-            },
-        )
-
-    # A meter only counts up: the new value must fit between the readings
-    # taken before and after it.
-    existing = db.scalars(select(Reading).where(Reading.meter_id == meter.id)).all()
-    earlier = [r for r in existing if _as_utc(r.recorded_at) <= recorded_at]
-    later = [r for r in existing if _as_utc(r.recorded_at) > recorded_at]
-    previous = max(earlier, key=lambda r: (_as_utc(r.recorded_at), r.id), default=None)
-    following = min(later, key=lambda r: (_as_utc(r.recorded_at), r.id), default=None)
-
-    if previous is not None and payload.reading < previous.reading:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail={
-                "code": "reading_decreased",
-                "message": (
-                    f"Reading {payload.reading:g} is lower than the earlier reading "
-                    f"{previous.reading:g}"
-                ),
-                "previous_reading": previous.reading,
-            },
-        )
-    if following is not None and payload.reading > following.reading:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail={
-                "code": "reading_exceeds_later",
-                "message": (
-                    f"Reading {payload.reading:g} is higher than the later reading "
-                    f"{following.reading:g}"
-                ),
-                "next_reading": following.reading,
-            },
-        )
-
+    _ensure_reading_fits(db, meter, payload.reading, recorded_at)
     reading = Reading(meter_id=meter.id, reading=payload.reading, recorded_at=recorded_at)
     db.add(reading)
+    meter.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(reading)
+    return reading
+
+
+@router.patch("/{meter_id}/readings/{reading_id}", response_model=ReadingOut)
+def update_reading(
+    meter_id: int,
+    reading_id: int,
+    payload: ReadingUpdate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    meter = _get_owned_meter(db, meter_id, current_user)
+    reading = _get_meter_reading(db, meter, reading_id)
+    changes = payload.model_dump(exclude_unset=True)
+    value = changes.get("reading", reading.reading)
+    recorded_at = _as_utc(changes.get("recorded_at", reading.recorded_at))
+    _ensure_reading_fits(db, meter, value, recorded_at, exclude_id=reading.id)
+
+    reading.reading = value
+    reading.recorded_at = recorded_at
     meter.updated_at = datetime.now(timezone.utc)
     db.commit()
     db.refresh(reading)
@@ -232,12 +283,7 @@ def delete_reading(
     db: Session = Depends(get_db),
 ):
     meter = _get_owned_meter(db, meter_id, current_user)
-    reading = db.get(Reading, reading_id)
-    if reading is None or reading.meter_id != meter.id:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail={"code": "reading_not_found", "message": "Reading not found"},
-        )
+    reading = _get_meter_reading(db, meter, reading_id)
     db.delete(reading)
     meter.updated_at = datetime.now(timezone.utc)
     db.commit()

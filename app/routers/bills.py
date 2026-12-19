@@ -1,13 +1,21 @@
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..database import get_db
 from ..deps import get_current_user
 from ..models import Bill, Prediction, User
-from ..schemas import BillActual, BillActualResult, BillCreate, BillOut, BillUpdate
+from ..schemas import (
+    BillActual,
+    BillActualResult,
+    BillCreate,
+    BillEstimate,
+    BillOut,
+    BillUpdate,
+)
+from ..services.tariff import calculate_bill
 
 router = APIRouter(prefix="/bills", tags=["bills"])
 
@@ -108,6 +116,15 @@ def list_bills(
         select(Bill).where(Bill.user_id == current_user.id).order_by(Bill.billing_month.desc())
     ).all()
     return bills
+
+
+@router.get("/calculate", response_model=BillEstimate)
+def calculate(
+    units: float = Query(ge=0, le=100000),
+    current_user: User = Depends(get_current_user),
+):
+    """Estimate the bill for any number of units. Nothing is saved."""
+    return {"units": units, **calculate_bill(units)}
 
 
 @router.patch("/{bill_id}", response_model=BillOut)
