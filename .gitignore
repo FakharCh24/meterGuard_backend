@@ -1,0 +1,16 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Local data / env
+data/
+*.db
+.env
+
+# Generated reports (last_report.json is tracked)
+artifacts/reports/
+
+# OS
+.DS_Store

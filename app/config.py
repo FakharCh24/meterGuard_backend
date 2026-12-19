@@ -1,0 +1,31 @@
+import os
+from pathlib import Path
+
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+
+
+class Settings:
+    database_url: str = os.getenv(
+        "DATABASE_URL", f"sqlite:///{(BACKEND_DIR / 'meterguard.db').as_posix()}"
+    )
+    jwt_secret: str = os.getenv("JWT_SECRET", "dev-secret-change-me")
+    jwt_algorithm: str = "HS256"
+    jwt_expire_minutes: int = int(os.getenv("JWT_EXPIRE_MINUTES", str(60 * 24 * 7)))
+    artifact_dir: Path = Path(
+        os.getenv("MODEL_ARTIFACT_DIR", str(BACKEND_DIR / "artifacts"))
+    )
+    tariff_path: Path = Path(
+        os.getenv("TARIFF_PATH", str(BACKEND_DIR / "tariff.json"))
+    )
+    min_history_months: int = int(os.getenv("MIN_HISTORY_MONTHS", "6"))
+    min_anomaly_months: int = int(os.getenv("MIN_ANOMALY_MONTHS", "8"))
+    cors_origins: str = os.getenv("CORS_ORIGINS", "*")
+
+    def __init__(self) -> None:
+        if self.database_url.startswith("postgres://"):
+            self.database_url = self.database_url.replace(
+                "postgres://", "postgresql://", 1
+            )
+
+
+settings = Settings()

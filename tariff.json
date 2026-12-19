@@ -1,0 +1,12 @@
+{
+  "provider": "Demo Distribution Company (example tariff)",
+  "currency": "PKR",
+  "effective_date": "2026-12-01",
+  "fixed_monthly_charge": 200.0,
+  "slabs": [
+    {"up_to_units": 100, "rate_per_unit": 24.0},
+    {"up_to_units": 200, "rate_per_unit": 31.0},
+    {"up_to_units": 300, "rate_per_unit": 38.0},
+    {"up_to_units": null, "rate_per_unit": 45.0}
+  ]
+}

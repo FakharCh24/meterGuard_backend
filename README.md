@@ -1,0 +1,120 @@
+# MeterGuard Backend
+
+FastAPI service for accounts, monthly electricity bills, next-month forecasting
+(Random Forest) and usage anomaly detection (Isolation Forest).
+
+Mobile app repo: [AbdullahUsman-3824/MeterGuard](https://github.com/AbdullahUsman-3824/MeterGuard)
+(Expo React Native app; point its `EXPO_PUBLIC_API_URL` at the deployed Space URL).
+
+## Run locally
+
+```bash
+python -m venv .venv
+# Windows: .venv\Scripts\activate    macOS/Linux: source .venv/bin/activate
+pip install -r requirements.txt
+
+python -m ml.train                      # writes artifacts/ (models, metadata, report)
+uvicorn app.main:app --reload --port 8000
+```
+
+- Swagger UI: http://localhost:8000/docs
+- Health: http://localhost:8000/health
+- Default database: SQLite file `meterguard.db` in this repo root. Set `DATABASE_URL`
+  (PostgreSQL) to use a cloud database. Copy `.env.example` for the full list
+  of variables (`JWT_SECRET`, `JWT_EXPIRE_MINUTES`, `MODEL_ARTIFACT_DIR`,
+  `TARIFF_PATH`, `MIN_HISTORY_MONTHS`, `MIN_ANOMALY_MONTHS`, `CORS_ORIGINS`).
+
+## Tests
+
+```bash
+python -m pytest -q
+```
+
+Tests use a temporary SQLite database and a separate test JWT secret; the
+committed `artifacts/` models are used (run `python -m ml.train` first if the
+folder is missing).
+
+## Training CLI
+
+```bash
+python -m ml.train                     # synthetic data (seed 42) + promotion gate
+python -m ml.train --force             # bypass comparison with the deployed model
+python -m ml.train --db-url postgresql://...   # also export real user bills
+python -m ml.train --data path/to.csv  # train from a CSV instead of synthetic data
+python -m ml.train --seed 7            # different synthetic sample
+```
+
+Output files in `artifacts/`:
+
+- `consumption_model.joblib` — RandomForestRegressor
+- `anomaly_model.joblib` — Isolation Forest bundle (model, seasonal factors, feature names, version)
+- `metadata.json` — versions, metrics, history, SHA-256 checksums
+- `last_report.json` and `reports/<timestamp>.json` — training reports
+
+The pipeline prints a markdown summary and appends it to `GITHUB_STEP_SUMMARY`
+when running in GitHub Actions.
+
+### Promotion gate
+
+A candidate is promoted only if:
+
+1. It beats the persistence baseline (predicting last month's units).
+2. Validation MAE improves by more than 1% over the deployed model.
+3. Validation RMSE does not get worse.
+4. Anomaly F1 is at least as good as the deployed model.
+
+Rejected candidates leave the deployed artifacts untouched.
+
+## Feature engineering
+
+`app/services/features.py` is shared by training and inference:
+
+- Consumption: `lag_1`, `lag_2`, `lag_3`, `ma_3`, `ma_6`, `ma_12`,
+  `month_sin`, `month_cos`, `trend_months`, `household_size`.
+- Anomaly: `units`, `deviation_from_rolling3`, `deviation_ratio`,
+  `seasonal_residual_ratio`, `zscore`, `month_sin`, `month_cos`.
+
+`fill_month_series` linearly interpolates gaps so users can skip months.
+
+## API summary (prefix `/api/v1`)
+
+| Method | Path | Notes |
+|---|---|---|
+| POST | `/auth/register` | 201; 409 `email_taken` |
+| POST | `/auth/login` | 401 `invalid_credentials` |
+| GET | `/auth/me` | Bearer token |
+| POST | `/bills` | 201; 409 `duplicate_month`; validated `YYYY-MM` |
+| GET | `/bills` | newest first, user-scoped |
+| POST | `/bills/{id}/actual` | updates bill + links to prediction feedback |
+| GET | `/predictions/next-month` | 422 `insufficient_history` when < 6 bills; 503 `model_unavailable` |
+| GET | `/anomalies` | recomputes flags per request; preserves `explained` status |
+| PATCH | `/anomalies/{id}` | `{"status": "explained" \| "unexplained"}` |
+| GET | `/model-info` | deployed versions and metrics |
+| GET | `/health` | root path (outside `/api/v1`); status `ok` or `degraded` |
+
+## Docker
+
+```bash
+docker build -t meterguard-backend .
+docker run --rm -p 7860:7860 -e JWT_SECRET=change-me meterguard-backend
+```
+
+The image listens on `$PORT` (default `7860`, the port Hugging Face Spaces
+expects) and includes `app/`, `ml/`, `artifacts/` and `tariff.json`.
+
+## CI/CD in this repository
+
+- `backend-ci.yml` — runs `pytest` on pushes/PRs touching this repo.
+- `cml.yml` — Continuous ML: weekly (Monday 03:00 UTC) and manual dispatch;
+  retrains, applies the promotion gate, commits promoted artifacts, then
+  dispatches `deploy.yml` (GitHub suppresses workflow triggers from pushed
+  `GITHUB_TOKEN` commits, so the dispatch is explicit).
+- `deploy.yml` — builds `Dockerfile`, pushes
+  `ghcr.io/<owner>/<repo>:latest` and `:<sha>` to GHCR, uploads this repo to the
+  Hugging Face Docker Space and smoke-tests `https://<space>.hf.space/health`.
+
+Configure these GitHub Actions secrets on this repository:
+`HF_TOKEN`, `HF_SPACE_ID`, `DATABASE_URL`, `JWT_SECRET`.
+
+The CML workflow pushes to the default branch, so allow GitHub Actions to push
+if branch protection is enabled.

@@ -1,0 +1,73 @@
+{
+  "generated_at": "2026-12-18T12:53:38+00:00",
+  "dataset_source": "synthetic:synthetic_monthly.csv",
+  "consumption": {
+    "version": "1.0.0",
+    "algorithm": "RandomForestRegressor",
+    "trained_at": "2026-12-18T12:53:38+00:00",
+    "features": [
+      "lag_1",
+      "lag_2",
+      "lag_3",
+      "ma_3",
+      "ma_6",
+      "ma_12",
+      "month_sin",
+      "month_cos",
+      "trend_months",
+      "household_size"
+    ],
+    "dataset_rows": 1920,
+    "artifact": "consumption_model.joblib",
+    "sha256": "1f9125b6d7cd32c1c07e35432866bd31544d2d750a4cb808f6c2d4c9b117f4f0",
+    "metrics": {
+      "validation": {
+        "mae": 15.59,
+        "rmse": 20.164,
+        "mape": 6.178,
+        "n": 420
+      },
+      "persistence_baseline": {
+        "mae": 26.489,
+        "rmse": 32.836,
+        "mape": 10.721,
+        "n": 420
+      },
+      "history": [
+        {
+          "version": "1.0.0",
+          "trained_at": "2026-12-18T12:53:38+00:00",
+          "mae": 15.59,
+          "rmse": 20.164,
+          "mape": 6.178,
+          "n": 420
+        }
+      ]
+    }
+  },
+  "anomaly": {
+    "version": "1.0.0",
+    "algorithm": "IsolationForest",
+    "trained_at": "2026-12-18T12:53:38+00:00",
+    "features": [
+      "units",
+      "deviation_from_rolling3",
+      "deviation_ratio",
+      "seasonal_residual_ratio",
+      "zscore",
+      "month_sin",
+      "month_cos"
+    ],
+    "dataset_rows": 1980,
+    "artifact": "anomaly_model.joblib",
+    "sha256": "21543f9e240cfe0ef9f15ee0358e6324a2ea56bfcd34652363d44d6233917ec4",
+    "metrics": {
+      "precision": 0.333,
+      "recall": 0.833,
+      "f1": 0.476,
+      "tp": 25,
+      "fp": 50,
+      "fn": 5
+    }
+  }
+}

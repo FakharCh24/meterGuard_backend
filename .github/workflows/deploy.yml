@@ -1,0 +1,159 @@
+name: Deploy Backend
+
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - "app/**"
+      - "ml/**"
+      - "artifacts/**"
+      - "Dockerfile"
+      - "requirements.txt"
+      - "tariff.json"
+      - ".github/workflows/deploy.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: deploy-backend
+  cancel-in-progress: false
+
+jobs:
+  build-image:
+    name: Build and push Docker image (GHCR)
+    runs-on: ubuntu-latest
+    outputs:
+      image: ${{ steps.meta.outputs.image }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compute image name
+        id: meta
+        run: echo "image=ghcr.io/$(echo '${{ github.repository }}' | tr '[:upper:]' '[:lower:]')-backend" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ steps.meta.outputs.image }}:latest
+            ${{ steps.meta.outputs.image }}:${{ github.sha }}
+
+  deploy-space:
+    name: Deploy to Hugging Face Space
+    needs: build-image
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install huggingface_hub
+        run: pip install "huggingface_hub>=0.26"
+
+      - name: Sync backend to Space
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_SPACE_ID: ${{ secrets.HF_SPACE_ID }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
+        run: |
+          if [ -z "$HF_TOKEN" ] || [ -z "$HF_SPACE_ID" ]; then
+            echo "HF_TOKEN / HF_SPACE_ID secrets are not configured; skipping Space deployment."
+            exit 0
+          fi
+          python - <<'PY'
+          import os
+          import pathlib
+          import shutil
+
+          from huggingface_hub import HfApi
+
+          token = os.environ["HF_TOKEN"]
+          repo_id = os.environ["HF_SPACE_ID"]
+
+          stage = pathlib.Path("space_build")
+          if stage.exists():
+              shutil.rmtree(stage)
+          stage.mkdir(parents=True)
+
+          src = pathlib.Path(".")
+          shutil.copytree(src / "app", stage / "app")
+          shutil.copytree(src / "ml", stage / "ml")
+          shutil.copytree(src / "artifacts", stage / "artifacts")
+          for name in ("Dockerfile", "requirements.txt", "tariff.json"):
+              shutil.copy2(src / name, stage / name)
+
+          (stage / "README.md").write_text(
+              "---\n"
+              "title: MeterGuard API\n"
+              "emoji: ⚡\n"
+              "colorFrom: green\n"
+              "colorTo: blue\n"
+              "sdk: docker\n"
+              "app_port: 7860\n"
+              "pinned: false\n"
+              "---\n\n"
+              "# MeterGuard ML backend\n\n"
+              "FastAPI backend for the MeterGuard electricity bill predictor and usage anomaly detector.\n"
+              "Endpoints live under `/api/v1`; health checks at `/health`.\n"
+              "Configuration comes from Space variables/secrets: `DATABASE_URL`, `JWT_SECRET`.\n",
+              encoding="utf-8",
+          )
+
+          api = HfApi(token=token)
+          api.create_repo(repo_id=repo_id, repo_type="space", space_sdk="docker", exist_ok=True)
+          api.upload_folder(
+              folder_path=str(stage),
+              repo_id=repo_id,
+              repo_type="space",
+              commit_message=f"Deploy backend ({os.getenv('GITHUB_SHA', 'manual')[:12]})",
+          )
+
+          for key in ("DATABASE_URL", "JWT_SECRET"):
+              value = os.getenv(key)
+              if value:
+                  api.add_space_secret(repo_id=repo_id, key=key, value=value)
+          print(f"Uploaded backend to Space {repo_id}")
+          PY
+
+      - name: Smoke-test deployed health endpoint
+        env:
+          HF_SPACE_ID: ${{ secrets.HF_SPACE_ID }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          if [ -z "$HF_TOKEN" ] || [ -z "$HF_SPACE_ID" ]; then
+            echo "Secrets not configured; skipping smoke test."
+            exit 0
+          fi
+          URL="https://$(echo "$HF_SPACE_ID" | tr '/' '-' | tr '[:upper:]' '[:lower:]').hf.space/health"
+          for i in $(seq 1 20); do
+            if curl -fsS "$URL"; then
+              echo ""
+              echo "Health check passed: $URL"
+              exit 0
+            fi
+            echo "Waiting for Space rebuild... ($i/20)"
+            sleep 15
+          done
+          echo "Health check failed for $URL" >&2
+          exit 1
