@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from ..database import get_db
+from ..database import get_by_id, get_db
 from ..deps import get_current_user
 from ..models import Meter, Reading, User
 from ..schemas import (
@@ -36,7 +36,7 @@ def _as_utc(value: datetime) -> datetime:
 
 
 def _get_owned_meter(db: Session, meter_id: int, user: User) -> Meter:
-    meter = db.get(Meter, meter_id)
+    meter = get_by_id(db, Meter, meter_id)
     if meter is None or meter.user_id != user.id:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -120,7 +120,7 @@ def _ensure_reading_fits(
 
 
 def _get_meter_reading(db: Session, meter: Meter, reading_id: int) -> Reading:
-    reading = db.get(Reading, reading_id)
+    reading = get_by_id(db, Reading, reading_id)
     if reading is None or reading.meter_id != meter.id:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

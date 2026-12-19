@@ -154,3 +154,33 @@ def test_calculate_bill_for_any_units(client, auth):
     for bad in ({}, {"units": -1}, {"units": "abc"}, {"units": "nan"}, {"units": "inf"}):
         assert client.get("/api/v1/bills/calculate", headers=headers, params=bad).status_code == 422
     assert client.get("/api/v1/bills/calculate", params={"units": 1}).status_code == 401
+
+
+def test_very_old_month_is_rejected(client, auth):
+    headers = auth()
+    for month in ("0001-01", "1900-01", "1999-12"):
+        resp = client.post("/api/v1/bills", headers=headers, json={"billing_month": month, "units": 100})
+        assert resp.status_code == 422
+        assert resp.json()["detail"]["code"] == "month_too_old"
+    oldest = client.post("/api/v1/bills", headers=headers, json={"billing_month": "2000-01", "units": 100})
+    assert oldest.status_code == 201
+    moved = client.patch(
+        f"/api/v1/bills/{oldest.json()['id']}", headers=headers, json={"billing_month": "1999-12"}
+    )
+    assert moved.json()["detail"]["code"] == "month_too_old"
+
+
+def test_ids_too_large_to_exist_are_not_found(client, auth):
+    headers = auth()
+    meter = client.post("/api/v1/meters", headers=headers, json={"name": "Home"}).json()
+    for huge in (2**31, 10**20):
+        for method, path, body in (
+            ("PATCH", f"/bills/{huge}", {"units": 1}),
+            ("DELETE", f"/bills/{huge}", None),
+            ("POST", f"/bills/{huge}/actual", {"actual_units": 1}),
+            ("GET", f"/meters/{huge}", None),
+            ("DELETE", f"/meters/{meter['id']}/readings/{huge}", None),
+            ("PATCH", f"/anomalies/{huge}", {"status": "explained"}),
+        ):
+            resp = client.request(method, f"/api/v1{path}", headers=headers, json=body)
+            assert resp.status_code == 404, path

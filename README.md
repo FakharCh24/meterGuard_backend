@@ -84,7 +84,7 @@ Rejected candidates leave the deployed artifacts untouched.
 | POST | `/auth/register` | 201; 409 `email_taken` |
 | POST | `/auth/login` | 401 `invalid_credentials` |
 | GET | `/auth/me` | Bearer token |
-| POST | `/bills` | 201; 409 `duplicate_month`; 422 `future_month`; validated `YYYY-MM` |
+| POST | `/bills` | 201; 409 `duplicate_month`; 422 `future_month`, `month_too_old` (before 2000-01); validated `YYYY-MM` |
 | GET | `/bills` | newest first, user-scoped |
 | GET | `/bills/calculate?units=250` | bill estimate with slab breakdown for any units; nothing is saved |
 | PATCH / DELETE | `/bills/{id}` | edit month, units or amount / remove (204); 404 `bill_not_found`; keeps forecast feedback in step |
@@ -96,7 +96,7 @@ Rejected candidates leave the deployed artifacts untouched.
 | POST | `/meters/{id}/readings` | 201; 422 `reading_decreased`, `reading_exceeds_later`, `reading_in_future` |
 | PATCH / DELETE | `/meters/{id}/readings/{reading_id}` | edit value or date (same 422 codes as POST) / remove (204); 404 `reading_not_found` |
 | GET | `/predictions/next-month` | 422 `insufficient_history` when < 6 bills; 503 `model_unavailable` |
-| GET | `/predictions/history` | actual and predicted units per month, oldest first; optional `?months=12` |
+| GET | `/predictions/history` | actual and predicted units per month, oldest first; optional `?months=12`; past months without a saved forecast are calculated and marked `is_backfilled` |
 | GET | `/anomalies` | active alerts; recomputed per request; preserves `explained` status |
 | GET | `/anomalies/history` | active and past alerts; `resolved_at` is null while active |
 | PATCH | `/anomalies/{id}` | `{"status": "explained" \| "unexplained"}` |

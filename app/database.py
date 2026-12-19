@@ -29,6 +29,17 @@ def create_schema() -> None:
             )
 
 
+# Ids are 32-bit integers in PostgreSQL; a larger number makes the query fail.
+_MAX_ID = 2**31 - 1
+
+
+def get_by_id(db, model, object_id: int):
+    """Like ``db.get``, but an id too large to exist is simply not found."""
+    if not 0 < object_id <= _MAX_ID:
+        return None
+    return db.get(model, object_id)
+
+
 def get_db():
     db = SessionLocal()
     try:

@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from sklearn.ensemble import IsolationForest
 
 from ..config import settings
-from ..database import get_db
+from ..database import get_by_id, get_db
 from ..deps import get_current_user
 from ..models import AnomalyFlag, Bill, Prediction, User
 from ..schemas import (
@@ -130,6 +130,36 @@ def predict_next_month(
     )
 
 
+def _backfill_predictions(
+    bills: list[Bill], known_months: set[str], household_size: int
+) -> dict[str, float]:
+    """Predict past months that have a bill but no saved forecast.
+
+    Each month uses only the bills before it, under the same rules as the
+    next-month forecast: enough bills, and the latest one from the month before.
+    ``bills`` must be sorted by month. Nothing is saved.
+    """
+    months, vectors = [], []
+    for index in range(max(1, settings.min_history_months), len(bills)):
+        month = bills[index].billing_month
+        earlier = bills[:index]
+        if month in known_months or feat.next_month(earlier[-1].billing_month) != month:
+            continue
+        series = feat.fill_month_series([(b.billing_month, b.units) for b in earlier])
+        months.append(month)
+        vectors.append(
+            feat.build_consumption_features([u for _, u in series], month, household_size)
+        )
+    if not months:
+        return {}
+    try:
+        model = get_consumption_model()
+    except ModelUnavailable:
+        return {}
+    predicted = model.predict(np.array(vectors, dtype=float))
+    return {m: max(0.0, round(float(p), 1)) for m, p in zip(months, predicted)}
+
+
 @router.get("/predictions/history", response_model=list[PredictionHistoryItem])
 def prediction_history(
     months: int | None = Query(default=None, ge=1, le=120),
@@ -138,8 +168,9 @@ def prediction_history(
 ):
     """Actual and predicted units per month, oldest first, for the graph.
 
-    Every month with a bill or a saved forecast is listed. ``months`` keeps only
-    the most recent entries.
+    Every month with a bill or a saved forecast is listed. Past months without a
+    saved forecast get one calculated now and marked ``is_backfilled``.
+    ``months`` keeps only the most recent entries.
     """
     bills = {
         b.billing_month: b
@@ -151,6 +182,12 @@ def prediction_history(
             select(Prediction).where(Prediction.user_id == current_user.id)
         ).all()
     }
+    backfilled = _backfill_predictions(
+        [bills[month] for month in sorted(bills)],
+        set(predictions),
+        current_user.household_size,
+    )
+    model_version = get_metadata().get("consumption", {}).get("version", "unknown")
     items = []
     for month in sorted(bills.keys() | predictions.keys()):
         bill, prediction = bills.get(month), predictions.get(month)
@@ -163,8 +200,13 @@ def prediction_history(
             item.predicted_units = prediction.predicted_units
             item.estimated_bill = prediction.estimated_bill
             item.model_version = prediction.model_version
-        if bill is not None and prediction is not None:
-            item.difference = round(bill.units - prediction.predicted_units, 3)
+        elif month in backfilled:
+            item.predicted_units = backfilled[month]
+            item.estimated_bill = calculate_bill(backfilled[month])["estimated_bill"]
+            item.model_version = model_version
+            item.is_backfilled = True
+        if item.actual_units is not None and item.predicted_units is not None:
+            item.difference = round(item.actual_units - item.predicted_units, 3)
         items.append(item)
     return items[-months:] if months else items
 
@@ -189,6 +231,9 @@ def _refresh_anomalies(db: Session, current_user: User) -> None:
     seasonal_factors: dict[str, float] = bundle.get("seasonal_factors", {})
     rows = feat.build_anomaly_rows(months, units, seasonal_factors)
     detected: dict[str, dict] = {}
+    billed_months = set(
+        db.scalars(select(Bill.billing_month).where(Bill.user_id == current_user.id)).all()
+    )
 
     if rows:
         indexes = [index for index, _ in rows]
@@ -207,7 +252,8 @@ def _refresh_anomalies(db: Session, current_user: User) -> None:
         labels = model.predict(matrix)
         scores = -model.decision_function(matrix)
         for position, index in enumerate(indexes):
-            if labels[position] != -1:
+            # Gaps between bills are filled with estimates; never alert on those.
+            if labels[position] != -1 or months[index] not in billed_months:
                 continue
             features = dict(zip(feat.ANOMALY_FEATURE_NAMES, matrix[position]))
             rolling3 = float(features["units"] - features["deviation_from_rolling3"])
@@ -248,9 +294,6 @@ def _refresh_anomalies(db: Session, current_user: User) -> None:
             flag.explanation = explanation
             flag.model_version = info["version"]
             flag.resolved_at = None
-    billed_months = set(
-        db.scalars(select(Bill.billing_month).where(Bill.user_id == current_user.id)).all()
-    )
     for month, flag in existing.items():
         if month in detected:
             continue
@@ -296,7 +339,7 @@ def update_anomaly_status(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    flag = db.get(AnomalyFlag, anomaly_id)
+    flag = get_by_id(db, AnomalyFlag, anomaly_id)
     if flag is None or flag.user_id != current_user.id:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
