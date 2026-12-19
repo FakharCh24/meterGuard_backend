@@ -183,3 +183,44 @@ def test_past_anomalies_stay_in_history(client, auth):
     client.delete(f"/api/v1/bills/{spike['id']}", headers=headers)
     assert "2025-03" not in months("/api/v1/anomalies/history")
     assert client.get("/api/v1/anomalies/history").status_code == 401
+
+
+def test_history_backfills_past_months_from_earlier_bills_only(client, auth):
+    full, shorter = auth(), auth()
+    _add_months(client, full, 2025, 1, 9)
+    history = client.get("/api/v1/predictions/history", headers=full).json()
+    assert [h["predicted_units"] is not None for h in history] == [False] * 6 + [True] * 3
+    assert all(h["is_backfilled"] for h in history[6:])
+    assert history[6]["difference"] == round(
+        history[6]["actual_units"] - history[6]["predicted_units"], 3
+    )
+    assert history[6]["estimated_bill"] > 0
+
+    # The same value the app would have shown when only the first 6 bills existed.
+    _add_months(client, shorter, 2025, 1, 6)
+    forecast = client.get("/api/v1/predictions/next-month", headers=shorter).json()
+    assert forecast["target_month"] == history[6]["month"]
+    assert forecast["predicted_units"] == history[6]["predicted_units"]
+
+    # A saved forecast is used as it is, not recalculated.
+    client.post("/api/v1/bills", headers=shorter, json={"billing_month": "2025-07", "units": 300})
+    saved = client.get("/api/v1/predictions/history", headers=shorter).json()[-1]
+    assert saved["predicted_units"] == forecast["predicted_units"]
+    assert saved["is_backfilled"] is False
+
+
+def test_history_does_not_backfill_after_a_gap(client, auth):
+    headers = auth()
+    _add_months(client, headers, 2025, 1, 6)
+    _add_months(client, headers, 2025, 9, 2)
+    history = {h["month"]: h for h in client.get("/api/v1/predictions/history", headers=headers).json()}
+    assert history["2025-09"]["predicted_units"] is None
+    assert history["2025-10"]["is_backfilled"] is True
+
+
+def test_months_without_a_bill_never_raise_alerts(client, auth):
+    headers = auth()
+    for month, units in (("2000-01", 100), ("2026-01", 900)):
+        client.post("/api/v1/bills", headers=headers, json={"billing_month": month, "units": units})
+    flagged = {a["billing_month"] for a in client.get("/api/v1/anomalies", headers=headers).json()}
+    assert flagged <= {"2000-01", "2026-01"}

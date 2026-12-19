@@ -25,7 +25,7 @@ def register(payload: UserCreate, db: Session = Depends(get_db)):
         )
     user = User(
         email=payload.email,
-        name=payload.name.strip(),
+        name=payload.name,
         hashed_password=hash_password(payload.password),
         household_size=payload.household_size,
     )

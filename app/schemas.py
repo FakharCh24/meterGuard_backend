@@ -1,9 +1,11 @@
+import re
 from datetime import datetime
 from typing import Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 MONTH_PATTERN = r"^\d{4}-(0[1-9]|1[0-2])$"
+EMAIL_PATTERN = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 
 
 # --- Auth ---
@@ -18,8 +20,23 @@ class UserCreate(BaseModel):
     @classmethod
     def normalize_email(cls, value: str) -> str:
         value = value.strip().lower()
-        if "@" not in value or "." not in value.split("@")[-1]:
+        if not EMAIL_PATTERN.fullmatch(value):
             raise ValueError("Invalid email address")
+        return value
+
+    @field_validator("name")
+    @classmethod
+    def strip_name(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Name cannot be blank")
+        return value
+
+    @field_validator("password")
+    @classmethod
+    def password_not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Password cannot be only spaces")
         return value
 
 
@@ -227,6 +244,9 @@ class PredictionHistoryItem(BaseModel):
     estimated_bill: Optional[float] = None
     is_confirmed: bool = False
     model_version: Optional[str] = None
+    # True when the prediction was calculated later from the earlier bills, not
+    # shown to the user before the month began.
+    is_backfilled: bool = False
 
 
 # --- Anomalies ---

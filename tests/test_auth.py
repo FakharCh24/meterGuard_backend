@@ -41,3 +41,20 @@ def test_register_validation(client):
     )
     assert resp.status_code == 422
     assert resp.json()["code"] == "validation_error"
+
+
+def test_register_rejects_blank_name_bad_email_and_blank_password(client):
+    good = {"email": "signup_checks@example.com", "password": "secret123", "name": "  Ayesha  "}
+    for bad in (
+        {"name": "   "},
+        {"email": "a b@example.com"},
+        {"email": "a@b@example.com"},
+        {"email": "@example.com"},
+        {"password": "      "},
+    ):
+        resp = client.post("/api/v1/auth/register", json=good | bad)
+        assert resp.status_code == 422, bad
+        assert resp.json()["code"] == "validation_error"
+    created = client.post("/api/v1/auth/register", json=good)
+    assert created.status_code == 201
+    assert created.json()["user"]["name"] == "Ayesha"

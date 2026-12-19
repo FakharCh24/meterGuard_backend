@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..database import get_db
+from ..database import get_by_id, get_db
 from ..deps import get_current_user
 from ..models import Bill, Prediction, User
 from ..schemas import (
@@ -19,9 +19,12 @@ from ..services.tariff import calculate_bill
 
 router = APIRouter(prefix="/bills", tags=["bills"])
 
+# Older months are almost certainly typing mistakes.
+_OLDEST_MONTH = "2000-01"
+
 
 def _get_owned_bill(db: Session, bill_id: int, user: User) -> Bill:
-    bill = db.get(Bill, bill_id)
+    bill = get_by_id(db, Bill, bill_id)
     if bill is None or bill.user_id != user.id:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -30,7 +33,15 @@ def _get_owned_bill(db: Session, bill_id: int, user: User) -> Bill:
     return bill
 
 
-def _ensure_not_future(billing_month: str) -> None:
+def _ensure_month_in_range(billing_month: str) -> None:
+    if billing_month < _OLDEST_MONTH:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={
+                "code": "month_too_old",
+                "message": f"{billing_month} is too old; bills start from {_OLDEST_MONTH}",
+            },
+        )
     # The server runs in UTC; +14h is the furthest-ahead time zone, so a user
     # whose local month has already started is never rejected.
     latest = (datetime.now(timezone.utc) + timedelta(hours=14)).strftime("%Y-%m")
@@ -93,7 +104,7 @@ def create_bill(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    _ensure_not_future(payload.billing_month)
+    _ensure_month_in_range(payload.billing_month)
     _ensure_month_free(db, current_user, payload.billing_month)
     bill = Bill(
         user_id=current_user.id,
@@ -139,7 +150,7 @@ def update_bill(
     old_month = bill.billing_month
     new_month = changes.get("billing_month", old_month)
     if new_month != old_month:
-        _ensure_not_future(new_month)
+        _ensure_month_in_range(new_month)
         _ensure_month_free(db, current_user, new_month, exclude_id=bill.id)
 
     for field, value in changes.items():
