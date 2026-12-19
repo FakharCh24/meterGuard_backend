@@ -56,6 +56,21 @@ class BillCreate(BaseModel):
     amount_paid: Optional[float] = Field(default=None, ge=0, le=10_000_000)
 
 
+class BillUpdate(BaseModel):
+    """Partial update: fields left out stay as they are."""
+
+    billing_month: Optional[str] = Field(default=None, pattern=MONTH_PATTERN)
+    units: Optional[float] = Field(default=None, ge=0, le=100000)
+    amount_paid: Optional[float] = Field(default=None, ge=0, le=10_000_000)
+
+    @field_validator("billing_month", "units")
+    @classmethod
+    def not_null(cls, value):
+        if value is None:
+            raise ValueError("Cannot be null")
+        return value
+
+
 class BillActual(BaseModel):
     actual_units: float = Field(ge=0, le=100000)
     actual_amount: Optional[float] = Field(default=None, ge=0, le=10_000_000)
