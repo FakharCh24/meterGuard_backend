@@ -1,9 +1,22 @@
+# Keep the build context small: only app/, artifacts/, tariff.json and
+# requirements.txt are copied into the image.
+.git/
+.github/
 .venv/
+venv/
 __pycache__/
 *.pyc
 .pytest_cache/
 data/
 *.db
 .env
+.env.*
+!.env.example
 artifacts/reports/
 tests/
+ml/
+requirements-dev.txt
+README.md
+Dockerfile
+.dockerignore
+.gitignore

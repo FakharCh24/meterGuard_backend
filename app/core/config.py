@@ -27,10 +27,13 @@ class Settings:
     cors_origins: str = os.getenv("CORS_ORIGINS", "*")
 
     def __init__(self) -> None:
-        if self.database_url.startswith("postgres://"):
-            self.database_url = self.database_url.replace(
-                "postgres://", "postgresql://", 1
-            )
+        # Neon, Render and Heroku hand out plain postgres:// or postgresql://
+        # URLs. SQLAlchemy 2.1 maps those to the psycopg (v3) driver, but this
+        # project installs psycopg2, so name the driver explicitly.
+        for prefix in ("postgres://", "postgresql://"):
+            if self.database_url.startswith(prefix):
+                self.database_url = "postgresql+psycopg2://" + self.database_url[len(prefix):]
+                break
 
 
 settings = Settings()

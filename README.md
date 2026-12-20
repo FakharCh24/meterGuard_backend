@@ -11,7 +11,7 @@ Mobile app repo: [AbdullahUsman-3824/MeterGuard](https://github.com/AbdullahUsma
 ```bash
 python -m venv .venv
 # Windows: .venv\Scripts\activate    macOS/Linux: source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements-dev.txt   # app + test tools (the Docker image uses requirements.txt only)
 
 python -m ml.train                      # writes artifacts/ (models, metadata, report)
 uvicorn app.main:app --reload --port 8000

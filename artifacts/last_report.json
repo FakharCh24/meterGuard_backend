@@ -1,5 +1,5 @@
 {
-  "timestamp": "2026-12-18T12:53:37+00:00",
+  "timestamp": "2026-12-19T12:55:59+00:00",
   "dataset_source": "synthetic:synthetic_monthly.csv",
   "households": 60,
   "training_rows": 1500,
@@ -32,10 +32,10 @@
     }
   },
   "promotion": {
-    "decision": "promoted",
+    "decision": "rejected",
     "reasons": {
-      "consumption": "initial model",
-      "anomaly": "initial model"
+      "consumption": "candidate did not improve MAE by >1% or worsened RMSE vs deployed model",
+      "anomaly": "F1 at least matches deployed model"
     },
     "consumption_version": "1.0.0",
     "anomaly_version": "1.0.0"
