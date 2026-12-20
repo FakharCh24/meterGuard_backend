@@ -142,24 +142,28 @@ docker build -t meterguard-backend .
 docker run --rm -p 7860:7860 -e JWT_SECRET=change-me meterguard-backend
 ```
 
-The image listens on `$PORT` (default `7860`, the port Hugging Face Spaces
-expects) and includes `app/`, `ml/`, `artifacts/` and `tariff.json`.
+This is the image Render builds. It listens on `$PORT` (default `7860`) and
+contains `app/`, `artifacts/` and `tariff.json`, but not `ml/` or the tests.
 
 ## CI/CD in this repository
 
-- `backend-ci.yml` — runs `pytest` on pushes/PRs touching this repo.
+- `backend-ci.yml` — runs `pytest` on pushes to `main`/`master` and on PRs that
+  touch the code, models, tariff or requirements files.
 - `cml.yml` — Continuous ML: weekly (Monday 03:00 UTC) and manual dispatch;
-  retrains, applies the promotion gate and commits promoted artifacts. It does
-  not deploy them; pull the branch and restart the backend to use a new model.
-- `deploy.yml` — **cloud deployment is switched off for now.** Nothing starts it
-  automatically; it runs only by hand from the Actions tab. When run, it builds `Dockerfile`, pushes
-  `ghcr.io/<owner>/<repo>:latest` and `:<sha>` to GHCR, uploads this repo to the
-  Hugging Face Docker Space and smoke-tests `https://<space>.hf.space/health`.
+  retrains, applies the promotion gate and commits promoted artifacts. Add a
+  `DATABASE_URL` GitHub Actions secret so it trains on real bills too; without
+  it, it trains on synthetic data only.
 
-GitHub Actions secrets, none needed while working locally: `HF_TOKEN`,
-`HF_SPACE_ID`, `DATABASE_URL` and `JWT_SECRET` for `deploy.yml`. `cml.yml` also
-uses `DATABASE_URL` to add real bills to the training data; without it, it trains
-on synthetic data only.
+Deployment is on Render, which builds `Dockerfile`. Service settings:
+
+- Auto-Deploy: **After CI Checks Pass**, so a push goes live only once
+  `backend-ci.yml` succeeds.
+- Environment variables: `DATABASE_URL` (PostgreSQL, e.g. Neon) and `JWT_SECRET`
+  (a long random string).
+- Health Check Path: `/health`.
+
+GitHub does not start `backend-ci.yml` for commits pushed by `cml.yml`, so use
+Manual Deploy in Render to put a newly promoted model live.
 
 The CML workflow pushes to the default branch, so allow GitHub Actions to push
 if branch protection is enabled.

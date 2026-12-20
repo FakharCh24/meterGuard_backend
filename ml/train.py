@@ -76,7 +76,12 @@ def load_rows(data_path: str | None, db_url: str | None, data_dir: Path, seed: i
         try:
             from sqlalchemy import create_engine, text
 
-            url = db_url.replace("postgres://", "postgresql://", 1)
+            # Name the psycopg2 driver: SQLAlchemy 2.1 would otherwise look for psycopg (v3).
+            url = db_url
+            for prefix in ("postgres://", "postgresql://"):
+                if url.startswith(prefix):
+                    url = "postgresql+psycopg2://" + url[len(prefix):]
+                    break
             engine = create_engine(url, future=True)
             with engine.connect() as conn:
                 users = conn.execute(text("SELECT id, household_size FROM users")).all()
