@@ -1,23 +1,20 @@
-"""Loads promoted model artifacts from disk (mounted into the container).
+"""Load , pre-trained ML artifacts from the artifacts directory."""
 
-Artifacts are only loaded from the trusted artifact directory and, when the
-metadata records a checksum, its SHA-256 is verified before deserializing.
-"""
 from __future__ import annotations
 
 import hashlib
 import json
+import pickle
 from pathlib import Path
-
-import joblib
+from typing import Any
 
 from app.core.config import settings
 
-_cache: dict[str, tuple[float, object]] = {}
+_cache: dict[str, tuple[float, Any]] = {}
 
 
 class ModelUnavailable(Exception):
-    pass
+    """Raised when a model artifact is missing or invalid."""
 
 
 def artifact_dir() -> Path:
@@ -26,62 +23,109 @@ def artifact_dir() -> Path:
 
 def _sha256(path: Path) -> str:
     digest = hashlib.sha256()
-    with open(path, "rb") as handle:
+
+    with path.open("rb") as handle:
         for chunk in iter(lambda: handle.read(65536), b""):
             digest.update(chunk)
+
     return digest.hexdigest()
 
 
 def get_metadata() -> dict:
     path = artifact_dir() / "metadata.json"
+
     if not path.exists():
         return {}
-    with open(path, "r", encoding="utf-8") as handle:
-        return json.load(handle)
+
+    try:
+        with path.open("r", encoding="utf-8") as handle:
+            return json.load(handle)
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ModelUnavailable("metadata.json is invalid") from exc
 
 
-def _load_joblib(name: str):
+def _load_pickle(name: str) -> Any:
     path = artifact_dir() / name
+
     if not path.exists():
-        raise ModelUnavailable(f"{name} has not been trained yet")
-    meta = get_metadata()
+        raise ModelUnavailable(f"{name} is missing")
+
+    metadata = get_metadata()
+
+    # Verify artifact integrity before loading it.
     for section in ("consumption", "anomaly"):
-        entry = meta.get(section, {})
-        if entry.get("artifact") == name and entry.get("sha256"):
-            if _sha256(path) != entry["sha256"]:
-                raise ModelUnavailable(f"{name} failed its integrity check")
-    stamp = path.stat().st_mtime
+        entry = metadata.get(section, {})
+
+        if entry.get("artifact") == name:
+            expected_hash = entry.get("sha256")
+
+            if expected_hash and _sha256(path) != expected_hash:
+                raise ModelUnavailable(f"{name} failed its SHA-256 integrity check")
+
+    modified_time = path.stat().st_mtime
     cached = _cache.get(name)
-    if cached and cached[0] == stamp:
+
+    if cached and cached[0] == modified_time:
         return cached[1]
-    obj = joblib.load(path)
-    _cache[name] = (stamp, obj)
-    return obj
+
+    try:
+        # Only load pickle files produced by our trusted Colab training process.
+        with path.open("rb") as handle:
+            model = pickle.load(handle)
+    except Exception as exc:
+        raise ModelUnavailable(f"Could not load {name}") from exc
+
+    _cache[name] = (modified_time, model)
+
+    return model
 
 
 def get_consumption_model():
-    return _load_joblib("consumption_model.joblib")
+    return _load_pickle("consumption_model.pkl")
 
 
 def get_anomaly_bundle() -> dict:
-    return _load_joblib("anomaly_model.joblib")
+    bundle = _load_pickle("anomaly_model.pkl")
+
+    if not isinstance(bundle, dict):
+        raise ModelUnavailable("Anomaly artifact must be a dictionary")
+
+    required_keys = {
+        "model",
+        "seasonal_factors",
+        "feature_names",
+        "contamination",
+        "version",
+    }
+
+    if not required_keys.issubset(bundle.keys()):
+        raise ModelUnavailable("Anomaly artifact has an invalid structure")
+
+    return bundle
 
 
 def model_status() -> dict:
-    meta = get_metadata()
+    metadata = get_metadata()
+
     try:
-        healthy = True
         get_consumption_model()
-        get_anomaly_bundle()
+        consumption_available = True
     except ModelUnavailable:
-        healthy = False
+        consumption_available = False
+
+    try:
+        get_anomaly_bundle()
+        anomaly_available = True
+    except ModelUnavailable:
+        anomaly_available = False
+
     return {
         "consumption_model": {
-            "available": healthy and (artifact_dir() / "consumption_model.joblib").exists(),
-            "version": meta.get("consumption", {}).get("version"),
+            "available": consumption_available,
+            "version": metadata.get("consumption", {}).get("version"),
         },
         "anomaly_model": {
-            "available": healthy and (artifact_dir() / "anomaly_model.joblib").exists(),
-            "version": meta.get("anomaly", {}).get("version"),
+            "available": anomaly_available,
+            "version": metadata.get("anomaly", {}).get("version"),
         },
     }

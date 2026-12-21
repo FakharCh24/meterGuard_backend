@@ -1,8 +1,8 @@
 """Forecasts, the actual-vs-predicted history, usage alerts and model status."""
+
 from datetime import datetime, timezone
 
 import numpy as np
-from sklearn.ensemble import IsolationForest
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -24,8 +24,8 @@ from app.modules.ml.models import AnomalyFlag
 from app.modules.ml.schemas import PredictionHistoryItem, PredictionResponse
 from app.modules.predictions import service as predictions_service
 
-
 # --- Forecast ---
+
 
 def predict_next_month(db: Session, user: User) -> PredictionResponse:
     bills = bills_service.list_bills(db, user.id)
@@ -54,7 +54,12 @@ def predict_next_month(db: Session, user: User) -> PredictionResponse:
     estimated_bill = calculate_bill(predicted)
     model_version = _consumption_version()
     predictions_service.save_forecast(
-        db, user.id, target_month, predicted, estimated_bill["estimated_bill"], model_version
+        db,
+        user.id,
+        target_month,
+        predicted,
+        estimated_bill["estimated_bill"],
+        model_version,
     )
     db.commit()
 
@@ -159,6 +164,7 @@ def _last_year_comparison(
 
 # --- Usage alerts ---
 
+
 def active_anomalies(db: Session, user_id: int) -> list[AnomalyFlag]:
     _refresh_anomalies(db, user_id)
     return repository.list_flags(db, user_id, active_only=True)
@@ -226,36 +232,65 @@ def _refresh_anomalies(db: Session, user_id: int) -> None:
 def _detect_anomalies(
     series: list[tuple[str, float]], billed_months: set[str]
 ) -> dict[str, dict]:
-    """Unusual months. Uses a personal model once there are enough months."""
+    """Detect unusual usage using the globally trained Colab model."""
+
     try:
         bundle = get_anomaly_bundle()
     except ModelUnavailable:
         raise AppError(
-            503, "model_unavailable", "The anomaly model is not available right now"
+            503,
+            "model_unavailable",
+            "The anomaly model is not available right now",
         )
-    months = [m for m, _ in series]
-    units = [u for _, u in series]
-    rows = feat.build_anomaly_rows(months, units, bundle.get("seasonal_factors", {}))
+
+    model = bundle["model"]
+    seasonal_factors = bundle["seasonal_factors"]
+    version = bundle.get("version", "unknown")
+
+    # Ensure backend feature order matches the order used during training.
+    trained_features = bundle.get("feature_names", [])
+
+    if trained_features != feat.ANOMALY_FEATURE_NAMES:
+        raise AppError(
+            503,
+            "model_feature_mismatch",
+            "The anomaly model features do not match the backend feature definitions",
+        )
+
+    months = [month for month, _ in series]
+    units = [value for _, value in series]
+
+    rows = feat.build_anomaly_rows(
+        months,
+        units,
+        seasonal_factors,
+    )
+
     if not rows:
         return {}
 
-    matrix = np.array([vector for _, vector in rows], dtype=float)
-    version = bundle.get("version", "unknown")
-    if len(units) >= settings.min_anomaly_months:
-        model = IsolationForest(n_estimators=100, contamination=0.1, random_state=42)
-        model.fit(matrix)
-        version = f"{version}-personal"
-    else:
-        model = bundle["model"]
+    matrix = np.asarray(
+        [vector for _, vector in rows],
+        dtype=float,
+    )
 
     labels = model.predict(matrix)
     scores = -model.decision_function(matrix)
+
     detected = {}
+
     for position, (index, _) in enumerate(rows):
-        # Gaps between bills are filled with estimates; never alert on those.
-        if labels[position] != -1 or months[index] not in billed_months:
+
+        # Ignore normal months.
+        if labels[position] != -1:
             continue
+
+        # Ignore interpolated months without an actual bill.
+        if months[index] not in billed_months:
+            continue
+
         values = dict(zip(feat.ANOMALY_FEATURE_NAMES, matrix[position]))
+
         detected[months[index]] = {
             "units": float(units[index]),
             "score": round(float(scores[position]), 4),
@@ -263,10 +298,12 @@ def _detect_anomalies(
             "rolling3": float(values["units"] - values["deviation_from_rolling3"]),
             "version": version,
         }
+
     return detected
 
 
 # --- Model and service status ---
+
 
 def model_info() -> dict:
     meta = get_metadata()
@@ -283,7 +320,10 @@ def model_info() -> dict:
 def health(db: Session) -> dict:
     database_ok = repository.database_is_up(db)
     models = model_status()
-    models_ok = models["consumption_model"]["available"] and models["anomaly_model"]["available"]
+    models_ok = (
+        models["consumption_model"]["available"]
+        and models["anomaly_model"]["available"]
+    )
     return {
         "status": "ok" if database_ok and models_ok else "degraded",
         "database": "ok" if database_ok else "unavailable",

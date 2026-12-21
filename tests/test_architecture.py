@@ -1,4 +1,5 @@
 """Keeps the modular, layered structure from slipping as the code grows."""
+
 import ast
 from pathlib import Path
 
@@ -59,14 +60,11 @@ def test_each_layer_stays_in_its_place():
             assert not any(n.startswith("fastapi") for n in names), path
             assert sqlalchemy <= {"sqlalchemy.orm.Session"}, path
         elif layer == "repository":  # queries only
-            assert not any(n.startswith("fastapi") or ".service" in n for n in names), path
+            assert not any(
+                n.startswith("fastapi") or ".service" in n for n in names
+            ), path
 
 
 def test_core_does_not_depend_on_modules():
     for path in (APP / "core").glob("*.py"):
         assert not any(n.startswith("app.modules") for n in _imports(path)), path
-
-
-def test_training_scripts_still_import():
-    import ml.generate_data  # noqa: F401
-    import ml.train  # noqa: F401

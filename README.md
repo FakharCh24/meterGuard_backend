@@ -1,3 +1,4 @@
+
 # MeterGuard Backend
 
 FastAPI service for accounts, monthly electricity bills, next-month forecasting
@@ -10,12 +11,23 @@ Mobile app repo: [AbdullahUsman-3824/MeterGuard](https://github.com/AbdullahUsma
 
 ```bash
 python -m venv .venv
-# Windows: .venv\Scripts\activate    macOS/Linux: source .venv/bin/activate
-pip install -r requirements-dev.txt   # app + test tools (the Docker image uses requirements.txt only)
 
-python -m ml.train                      # writes artifacts/ (models, metadata, report)
+# Windows
+.venv\Scripts\activate
+
+# macOS/Linux
+source .venv/bin/activate
+
+# Install application and development dependencies
+pip install -r requirements-dev.txt
+
+# Start API
 uvicorn app.main:app --reload --port 8000
 ```
+
+The application loads pre-trained ML models from the `artifacts/` directory.
+Model training is performed separately in Google Colab. The backend only
+performs inference and does not train or retrain models.
 
 - Swagger UI: http://localhost:8000/docs
 - Health: http://localhost:8000/health
@@ -31,40 +43,21 @@ uvicorn app.main:app --reload --port 8000
 python -m pytest -q
 ```
 
-Tests use a temporary SQLite database and a separate test JWT secret; the
-committed `artifacts/` models are used (run `python -m ml.train` first if the
-folder is missing).
+Tests use a temporary SQLite database and a separate test JWT secret. The
+pre-trained models in the `artifacts/` directory are used during testing.
 
-## Training CLI
+## Model artifacts
 
-```bash
-python -m ml.train                     # synthetic data (seed 42) + promotion gate
-python -m ml.train --force             # bypass comparison with the deployed model
-python -m ml.train --db-url postgresql://...   # also export real user bills
-python -m ml.train --data path/to.csv  # train from a CSV instead of synthetic data
-python -m ml.train --seed 7            # different synthetic sample
-```
+The backend uses pre-trained models exported from Google Colab.
 
 Output files in `artifacts/`:
 
-- `consumption_model.joblib` — RandomForestRegressor
-- `anomaly_model.joblib` — Isolation Forest bundle (model, seasonal factors, feature names, version)
-- `metadata.json` — versions, metrics, history, SHA-256 checksums
-- `last_report.json` and `reports/<timestamp>.json` — training reports
+- `consumption_model.pkl` — RandomForestRegressor for monthly electricity consumption prediction.
+- `anomaly_model.pkl` — Isolation Forest bundle containing the trained model, seasonal factors, feature names and version.
+- `metadata.json` — model versions, training details, evaluation metrics and SHA-256 checksums.
 
-The pipeline prints a markdown summary and appends it to `GITHUB_STEP_SUMMARY`
-when running in GitHub Actions.
-
-### Promotion gate
-
-A candidate is promoted only if:
-
-1. It beats the persistence baseline (predicting last month's units).
-2. Validation MAE improves by more than 1% over the deployed model.
-3. Validation RMSE does not get worse.
-4. Anomaly F1 is at least as good as the deployed model.
-
-Rejected candidates leave the deployed artifacts untouched.
+The backend loads these artifacts at runtime and uses them for inference.
+It does not perform model training or retraining.
 
 ## Architecture
 
@@ -98,7 +91,9 @@ the logged-in user. `predictions` has no router; the `ml` module serves its data
 
 ## Feature engineering
 
-`app/modules/ml/features.py` is shared by training and inference:
+`app/modules/ml/features.py` contains the feature engineering functions used
+during model inference. Its feature definitions must remain consistent with
+the feature order used during Colab training.
 
 - Consumption: `lag_1`, `lag_2`, `lag_3`, `ma_3`, `ma_6`, `ma_12`,
   `month_sin`, `month_cos`, `trend_months`, `household_size`.
@@ -129,7 +124,7 @@ the logged-in user. `predictions` has no router; the `ml` module serves its data
 | PATCH / DELETE | `/meters/{id}/readings/{reading_id}` | edit value or date (same 422 codes as POST) / remove (204); 404 `reading_not_found` |
 | GET | `/predictions/next-month` | 422 `insufficient_history` when < 6 bills; 503 `model_unavailable` |
 | GET | `/predictions/history` | actual and predicted units per month, oldest first; optional `?months=12`; past months without a saved forecast are calculated and marked `is_backfilled` |
-| GET | `/anomalies` | active alerts; recomputed per request; preserves `explained` status; shared model from the 4th month, personal model from 8 months |
+| GET | `/anomalies` | active alerts; recomputed per request; preserves `explained` status; uses the globally trained Isolation Forest model |
 | GET | `/anomalies/history` | active and past alerts; `resolved_at` is null while active |
 | PATCH | `/anomalies/{id}` | `{"status": "explained" \| "unexplained"}` |
 | GET | `/model-info` | deployed versions and metrics |
@@ -143,16 +138,12 @@ docker run --rm -p 7860:7860 -e JWT_SECRET=change-me meterguard-backend
 ```
 
 This is the image Render builds. It listens on `$PORT` (default `7860`) and
-contains `app/`, `artifacts/` and `tariff.json`, but not `ml/` or the tests.
+contains `app/`, `artifacts/` and `tariff.json`, but not training code or tests.
 
 ## CI/CD in this repository
 
 - `backend-ci.yml` — runs `pytest` on pushes to `main`/`master` and on PRs that
   touch the code, models, tariff or requirements files.
-- `cml.yml` — Continuous ML: weekly (Monday 03:00 UTC) and manual dispatch;
-  retrains, applies the promotion gate and commits promoted artifacts. Add a
-  `DATABASE_URL` GitHub Actions secret so it trains on real bills too; without
-  it, it trains on synthetic data only.
 
 Deployment is on Render, which builds `Dockerfile`. Service settings:
 
@@ -162,8 +153,13 @@ Deployment is on Render, which builds `Dockerfile`. Service settings:
   (a long random string).
 - Health Check Path: `/health`.
 
-GitHub does not start `backend-ci.yml` for commits pushed by `cml.yml`, so use
-Manual Deploy in Render to put a newly promoted model live.
 
-The CML workflow pushes to the default branch, so allow GitHub Actions to push
-if branch protection is enabled.
+## Team & Work Division
+
+| Role | Member | Responsibility |
+|---|---|---|
+| Cloud / DevOps | M. Abdullah Usman | GitHub Actions, Docker, backend deployment, cloud configuration and uptime monitoring |
+| Backend Developer | M. Fakhir Ashraf | FastAPI backend, authentication, database models, API endpoints and tariff service |
+| ML Engineer | Sundas Razzaq | Dataset preparation, feature engineering, Random Forest and Isolation Forest model training and evaluation |
+| Mobile Developer | Shahryar Ahmad Adil | Expo React Native frontend, application screens, API integration, authentication and ML result visualization |
+| QA & Documentation | Talha Inam Ullah | Test planning, automated testing, documentation, user guide and demo preparation |

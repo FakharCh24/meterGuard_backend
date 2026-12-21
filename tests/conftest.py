@@ -1,3 +1,4 @@
+
 import os
 import sys
 import tempfile
@@ -16,11 +17,6 @@ os.environ["JWT_SECRET"] = "test-secret"
 
 ARTIFACT_DIR = BACKEND_DIR / "artifacts"
 os.environ.setdefault("MODEL_ARTIFACT_DIR", str(ARTIFACT_DIR))
-
-if not (ARTIFACT_DIR / "metadata.json").exists():
-    from ml.train import train
-
-    train(ARTIFACT_DIR, None, None, Path(tempfile.mkdtemp()), 42, False)
 
 
 @pytest.fixture(scope="session")

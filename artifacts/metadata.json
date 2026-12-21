@@ -1,10 +1,16 @@
 {
-  "generated_at": "2026-12-18T12:53:38+00:00",
-  "dataset_source": "synthetic:synthetic_monthly.csv",
+  "generated_at": "2026-12-21T12:56:45+00:00",
+  "dataset_source": "REWDP:pakistan_monthly_full.csv",
+  "training_split": {
+    "method": "household-level 70/30 holdout; city-stratified when possible",
+    "train_households": 37,
+    "test_households": 17,
+    "household_overlap": 0
+  },
   "consumption": {
-    "version": "1.0.0",
+    "version": "1.2.0-rewdp",
     "algorithm": "RandomForestRegressor",
-    "trained_at": "2026-12-18T12:53:38+00:00",
+    "trained_at": "2026-12-21T12:56:45+00:00",
     "features": [
       "lag_1",
       "lag_2",
@@ -17,38 +23,29 @@
       "trend_months",
       "household_size"
     ],
-    "dataset_rows": 1920,
-    "artifact": "consumption_model.joblib",
-    "sha256": "1f9125b6d7cd32c1c07e35432866bd31544d2d750a4cb808f6c2d4c9b117f4f0",
+    "dataset_rows": 386,
+    "artifact": "consumption_model.pkl",
+    "sha256": "6440576bf7a4dcbec66a79c7365a106067908dfe56b7806cda6d4a83361ae7d6",
     "metrics": {
       "validation": {
-        "mae": 15.59,
-        "rmse": 20.164,
-        "mape": 6.178,
-        "n": 420
+        "mae": 177.23,
+        "rmse": 274.377,
+        "mape": 39.75,
+        "n": 118
       },
       "persistence_baseline": {
-        "mae": 26.489,
-        "rmse": 32.836,
-        "mape": 10.721,
-        "n": 420
+        "mae": 169.792,
+        "rmse": 292.43,
+        "mape": 28.74,
+        "n": 118
       },
-      "history": [
-        {
-          "version": "1.0.0",
-          "trained_at": "2026-12-18T12:53:38+00:00",
-          "mae": 15.59,
-          "rmse": 20.164,
-          "mape": 6.178,
-          "n": 420
-        }
-      ]
+      "beats_persistence_baseline": false
     }
   },
   "anomaly": {
-    "version": "1.0.0",
+    "version": "1.2.0-rewdp",
     "algorithm": "IsolationForest",
-    "trained_at": "2026-12-18T12:53:38+00:00",
+    "trained_at": "2026-12-21T12:56:45+00:00",
     "features": [
       "units",
       "deviation_from_rolling3",
@@ -58,16 +55,19 @@
       "month_sin",
       "month_cos"
     ],
-    "dataset_rows": 1980,
-    "artifact": "anomaly_model.joblib",
-    "sha256": "21543f9e240cfe0ef9f15ee0358e6324a2ea56bfcd34652363d44d6233917ec4",
-    "metrics": {
-      "precision": 0.333,
-      "recall": 0.833,
-      "f1": 0.476,
-      "tp": 25,
-      "fp": 50,
-      "fn": 5
+    "dataset_rows": 461,
+    "artifact": "anomaly_model.pkl",
+    "sha256": "ff8641db6470986a5c33baa467600f960f117f1cf4e687288998ec820a753fee",
+    "contamination": "auto",
+    "evaluation": {
+      "evaluation_type": "unsupervised_review_on_genuine_heldout_rewdp_records",
+      "warning": "REWDP has no verified anomaly labels. No precision, recall, F1, or real-world accuracy is claimed."
     }
-  }
+  },
+  "notes": [
+    "Prediction target is monthly electricity units (kWh), not bill amount.",
+    "FastAPI calculates estimated bill from predicted units using its tariff calculator.",
+    "Feature functions mirror app/modules/ml/features.py.",
+    "Candidate artifacts require review before replacing deployed artifacts."
+  ]
 }
